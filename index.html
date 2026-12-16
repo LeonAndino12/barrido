@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <title>Tramos Desde / Hasta - Morón</title>
+  <title>Tramos Barrido - UGC N° 8 (Morón)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     html, body, #map { margin: 0; height: 100%; font-family: Arial, sans-serif; }
@@ -61,7 +61,7 @@
   <div id="map"></div>
 
   <div class="panel-filtros">
-    <strong>Filtro por antigüedad</strong>
+    <strong>UGC N° 8 · Morón</strong>
     <label>
       Período
       <select id="filtroPeriodo">
@@ -91,8 +91,28 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQC1RKkjuG68LEQnxVjd_vHJStGyyclsa0g70uYAzOlolmSZkKOsNqzpLFhqJ_d63lr11XO2R0k2tYu/pub?gid=0&single=true&output=csv";
-    const map = L.map("map").setView([-34.665, -58.625], 14);
+
+    // Límites aproximados del Partido de Morón
+    const MORON_BOUNDS = L.latLngBounds(
+      [-34.715, -58.665], // Suroeste
+      [-34.605, -58.575]  // Noreste
+    );
+
+    // Sector de referencia de UGC N° 8 (Eva Perón, H. Yrigoyen, Pola, Pueyrredón, Don Bosco)
+    const UGC8_BOUNDS = L.latLngBounds(
+      [-34.676, -58.628],
+      [-34.658, -58.608]
+    );
+
+    const map = L.map("map", {
+      maxBounds: MORON_BOUNDS,
+      maxBoundsViscosity: 1.0,
+      minZoom: 13,
+      maxZoom: 18
+    });
+
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+    map.fitBounds(UGC8_BOUNDS);
 
     const cache = JSON.parse(localStorage.getItem("geo_moron") || "{}");
     const pausa = ms => new Promise(r => setTimeout(r, ms));
@@ -105,7 +125,6 @@
     const filtroPeriodoEl = document.getElementById("filtroPeriodo");
     const fechaRefEl = document.getElementById("fechaReferencia");
 
-    // Inicializar fecha de referencia en hoy (YYYY-MM-DD)
     const hoyLocal = new Date();
     const yyyyHoy = hoyLocal.getFullYear();
     const mmHoy = String(hoyLocal.getMonth() + 1).padStart(2, "0");
@@ -145,18 +164,23 @@
       return resultado;
     }
 
+    function dentroDeMoron(coord) {
+      if (!coord) return false;
+      return MORON_BOUNDS.contains(L.latLng(coord[0], coord[1]));
+    }
+
     function leerCoord(txt) {
       if (!txt) return null;
       const limpio = String(txt).replace(/"/g, "").trim();
       const sep = limpio.includes(";") ? ";" : ",";
       const partes = limpio.split(sep).map(n => parseFloat(n.trim()));
-      return (partes.length === 2 && !isNaN(partes[0]) && !isNaN(partes[1])) ? partes : null;
+      if (partes.length !== 2 || isNaN(partes[0]) || isNaN(partes[1])) return null;
+      return dentroDeMoron(partes) ? partes : null;
     }
 
     function parsearFechaBarrido(fechaTxt, anioPorDefecto) {
       if (!fechaTxt) return null;
       const limpio = String(fechaTxt).trim();
-      // Soporta DD/MM, DD-MM, DD/MM/YYYY o YYYY-MM-DD
       if (/^\d{4}-\d{2}-\d{2}$/.test(limpio)) {
         const [y, m, d] = limpio.split("-").map(Number);
         const dt = new Date(y, m - 1, d);
@@ -189,19 +213,21 @@
 
     function colorPorAntiguedad(dias) {
       if (dias === null || isNaN(dias) || dias < 0) return "#dc2626";
-      if (dias <= 7) return "#16a34a";  // Semanal
-      if (dias <= 15) return "#eab308"; // Quincenal
-      return "#dc2626";                 // Más de 15 días
+      if (dias <= 7) return "#16a34a";
+      if (dias <= 15) return "#eab308";
+      return "#dc2626";
     }
 
     async function punto(dir) {
       const q = `${dir}, Morón, Buenos Aires, Argentina`;
-      if (cache[q]) return cache[q];
+      if (cache[q]) return dentroDeMoron(cache[q]) ? cache[q] : null;
       await pausa(1100);
       const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
       const data = await res.json();
       if (!data[0]) return null;
-      cache[q] = [+data[0].lat, +data[0].lon];
+      const coord = [+data[0].lat, +data[0].lon];
+      if (!dentroDeMoron(coord)) return null;
+      cache[q] = coord;
       localStorage.setItem("geo_moron", JSON.stringify(cache));
       return cache[q];
     }
@@ -238,7 +264,6 @@
 
       const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
       estadoCargaEl.textContent = `Mostrando: ${visibles} / ${tramosCargados.length} | Lectura: ${horaStr}`;
-      if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
     }
 
     filtroPeriodoEl.addEventListener("change", renderizarTramos);
