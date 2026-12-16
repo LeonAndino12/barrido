@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mapa de Barrido - UGC</title>
+  <title>Mapa de Barrido - Overpass + Leaflet</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     body, html { margin: 0; padding: 0; height: 100%; font-family: Arial, sans-serif; }
@@ -15,32 +15,46 @@
     }
     .panel h3 { margin: 0 0 8px 0; font-size: 15px; }
     .leyenda span { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 2px; }
+    .estado { margin-top: 8px; font-size: 12px; color: #475569; }
   </style>
 </head>
 <body>
   <div id="map"></div>
   <div class="panel">
-    <h3>Operativo Barrido</h3>
+    <h3>Operativo Barrido (Morón)</h3>
     <div class="leyenda">
       <div><span style="background:#16a34a;"></span>Últimos 7 días</div>
       <div><span style="background:#eab308;"></span>8 a 14 días</div>
       <div><span style="background:#dc2626;"></span>Más de 14 días</div>
     </div>
+    <div class="estado" id="estado">Cargando datos...</div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
   <script>
     const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQC1RKkjuG68LEQnxVjd_vHJStGyyclsa0g70uYAzOlolmSZkKOsNqzpLFhqJ_d63lr11XO2R0k2tYu/pub?gid=0&single=true&output=csv";
-    const GEOJSON_FILE = "./calles.geojson";
+    // Bbox aproximado de Morón: [sur, oeste, norte, este]
+    const MORON_BBOX = "-34.72,-58.68,-34.61,-58.56";
+    // Rango de referencia por defecto si no agregás columnas Altura_Min_Calle / Altura_Max_Calle
+    const DEFAULT_MIN_ALTURA = 0;
+    const DEFAULT_MAX_ALTURA = 3000;
 
-    const map = L.map("map").setView([-34.665, -58.625], 15);
+    const map = L.map("map").setView([-34.665, -58.625], 14);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap"
     }).addTo(map);
 
+    const cacheCalles = new Map();
+
     function normalizarTexto(txt) {
-      return (txt || "").toString().trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      return (txt || "")
+        .toString()
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ");
     }
 
     function parseCSV(texto) {
@@ -65,64 +79,106 @@
       return "#dc2626";
     }
 
-    Promise.all([
-      fetch(GEOJSON_FILE).then(r => r.json()),
-      fetch(CSV_URL).then(r => r.text())
-    ]).then(([geojson, csvTexto]) => {
-      const filas = parseCSV(csvTexto);
-      const capaTramos = L.featureGroup().addTo(map);
+    async function buscarCalleEnOverpass(nombreCalle) {
+      const clave = normalizarTexto(nombreCalle);
+      if (cacheCalles.has(clave)) return cacheCalles.get(clave);
 
-      filas.forEach(fila => {
-        const calleBuscada = normalizarTexto(fila.Calle);
-        const desde = Number(fila.Altura_Desde);
-        const hasta = Number(fila.Altura_Hasta);
-        if (!calleBuscada || isNaN(desde) || isNaN(hasta)) return;
-
-        const featureCalle = geojson.features.find(f =>
-          normalizarTexto(f.properties?.calle) === calleBuscada &&
-          f.geometry?.type === "LineString"
+      const escaped = nombreCalle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const query = `
+        [out:json][timeout:25];
+        (
+          way["highway"]["name"~"${escaped}",i](${MORON_BBOX});
         );
-        if (!featureCalle) return;
+        out geom;
+      `;
 
-        const minCalle = Number(featureCalle.properties?.altura_min);
-        const maxCalle = Number(featureCalle.properties?.altura_max);
-        if (isNaN(minCalle) || isNaN(maxCalle) || maxCalle <= minCalle) return;
+      const resp = await fetch("https://overpass-api.de/api/interpreter", {
+        method: "POST",
+        body: "data=" + encodeURIComponent(query)
+      });
+      if (!resp.ok) throw new Error("Error consultando Overpass");
 
-        const pctInicio = Math.max(0, Math.min(1, (desde - minCalle) / (maxCalle - minCalle)));
-        const pctFin = Math.max(0, Math.min(1, (hasta - minCalle) / (maxCalle - minCalle)));
-        if (pctFin <= pctInicio) return;
-
-        const largoKm = turf.length(featureCalle, { units: "kilometers" });
-        const tramoRecortado = turf.lineSliceAlong(
-          featureCalle,
-          largoKm * pctInicio,
-          largoKm * pctFin,
-          { units: "kilometers" }
-        );
-
-        const coordsLeaflet = tramoRecortado.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-        const linea = L.polyline(coordsLeaflet, {
-          color: colorPorFecha(fila.Fecha),
-          weight: 6,
-          opacity: 0.9
-        }).addTo(capaTramos);
-
-        linea.bindPopup(`
-          <strong>${fila.Calle}</strong><br>
-          Altura: ${desde} al ${hasta}<br>
-          Fecha: ${fila.Fecha || "-"}<br>
-          Cuadrilla: ${fila.Cuadrilla || "-"}<br>
-          Observación: ${fila.Observacion || "Sin observaciones"}
-        `);
+      const data = await resp.json();
+      const coordsCombinadas = [];
+      (data.elements || []).forEach(el => {
+        if (Array.isArray(el.geometry)) {
+          el.geometry.forEach(pt => {
+            const par = [pt.lon, pt.lat];
+            const ultimo = coordsCombinadas[coordsCombinadas.length - 1];
+            if (!ultimo || ultimo[0] !== par[0] || ultimo[1] !== par[1]) {
+              coordsCombinadas.push(par);
+            }
+          });
+        }
       });
 
-      if (capaTramos.getLayers().length > 0) {
-        map.fitBounds(capaTramos.getBounds().pad(0.15));
+      const linea = coordsCombinadas.length >= 2 ? turf.lineString(coordsCombinadas) : null;
+      cacheCalles.set(clave, linea);
+      return linea;
+    }
+
+    async function ejecutar() {
+      const estadoEl = document.getElementById("estado");
+      try {
+        const csvTexto = await fetch(CSV_URL).then(r => r.text());
+        const filas = parseCSV(csvTexto);
+        const capaTramos = L.featureGroup().addTo(map);
+        let pintados = 0;
+
+        for (const fila of filas) {
+          const calle = (fila.Calle || "").trim();
+          const desde = Number(fila.Altura_Desde);
+          const hasta = Number(fila.Altura_Hasta);
+          if (!calle || isNaN(desde) || isNaN(hasta) || hasta <= desde) continue;
+
+          const lineaCalle = await buscarCalleEnOverpass(calle);
+          if (!lineaCalle) continue;
+
+          const minRef = Number(fila.Altura_Min_Calle);
+          const maxRef = Number(fila.Altura_Max_Calle);
+          const minCalle = !isNaN(minRef) ? minRef : DEFAULT_MIN_ALTURA;
+          const maxCalle = !isNaN(maxRef) && maxRef > minCalle ? maxRef : DEFAULT_MAX_ALTURA;
+
+          const pctInicio = Math.max(0, Math.min(1, (desde - minCalle) / (maxCalle - minCalle)));
+          const pctFin = Math.max(0, Math.min(1, (hasta - minCalle) / (maxCalle - minCalle)));
+          if (pctFin <= pctInicio) continue;
+
+          const largoKm = turf.length(lineaCalle, { units: "kilometers" });
+          const tramo = turf.lineSliceAlong(
+            lineaCalle,
+            largoKm * pctInicio,
+            largoKm * pctFin,
+            { units: "kilometers" }
+          );
+
+          const coordsLeaflet = tramo.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+          const polyline = L.polyline(coordsLeaflet, {
+            color: colorPorFecha(fila.Fecha),
+            weight: 6,
+            opacity: 0.9
+          }).addTo(capaTramos);
+
+          polyline.bindPopup(`
+            <strong>${calle}</strong><br>
+            Altura: ${desde} al ${hasta}<br>
+            Fecha: ${fila.Fecha || "-"}<br>
+            Cuadrilla: ${fila.Cuadrilla || "-"}<br>
+            Observación: ${fila.Observacion || "Sin observaciones"}
+          `);
+          pintados++;
+        }
+
+        if (capaTramos.getLayers().length > 0) {
+          map.fitBounds(capaTramos.getBounds().pad(0.15));
+        }
+        estadoEl.textContent = `Tramos dibujados: ${pintados}`;
+      } catch (err) {
+        console.error(err);
+        estadoEl.textContent = "Revisá el enlace CSV o la conexión con Overpass.";
       }
-    }).catch(err => {
-      console.error(err);
-      alert("No se pudo cargar el GeoJSON o el CSV. Revisá que estés abriendo el archivo desde un servidor local o GitHub Pages.");
-    });
+    }
+
+    ejecutar();
   </script>
 </body>
 </html>
