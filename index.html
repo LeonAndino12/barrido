@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tramos Barrido - UGC N° 8 (Morón)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
@@ -20,7 +21,8 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-width: 220px;
+      min-width: 210px;
+      max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
     .panel-filtros label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
@@ -45,16 +47,32 @@
       bottom: 14px;
       left: 14px;
       z-index: 1000;
-      background: rgba(15, 23, 42, 0.92);
+      background: rgba(15, 23, 42, 0.94);
       color: #f8fafc;
       padding: 10px 12px;
       border-radius: 8px;
       font-size: 12px;
       line-height: 1.45;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-      max-width: 310px;
+      max-width: calc(100vw - 28px);
     }
-    .consola-sheet small { color: #94a3b8; display: block; }
+    .consola-sheet small { color: #94a3b8; display: block; margin-top: 2px; }
+    .btn-actualizar {
+      margin-top: 7px;
+      width: 100%;
+      padding: 6px 10px;
+      border: none;
+      border-radius: 5px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-actualizar:disabled {
+      background: #475569;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body>
@@ -86,19 +104,18 @@
     <strong>Consola de datos (Sheet)</strong>
     <div id="estadoCarga">Cargando CSV...</div>
     <small id="haceCuanto">Sin lecturas aún</small>
+    <button type="button" class="btn-actualizar" id="btnActualizar">Forzar actualización</button>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQC1RKkjuG68LEQnxVjd_vHJStGyyclsa0g70uYAzOlolmSZkKOsNqzpLFhqJ_d63lr11XO2R0k2tYu/pub?gid=0&single=true&output=csv";
 
-    // Límites aproximados del Partido de Morón
     const MORON_BOUNDS = L.latLngBounds(
-      [-34.715, -58.665], // Suroeste
-      [-34.605, -58.575]  // Noreste
+      [-34.715, -58.665],
+      [-34.605, -58.575]
     );
 
-    // Sector de referencia de UGC N° 8 (Eva Perón, H. Yrigoyen, Pola, Pueyrredón, Don Bosco)
     const UGC8_BOUNDS = L.latLngBounds(
       [-34.676, -58.628],
       [-34.658, -58.608]
@@ -118,12 +135,14 @@
     const pausa = ms => new Promise(r => setTimeout(r, ms));
     let ultimaActualizacion = null;
     let tramosCargados = [];
+    let cargandoAhora = false;
     const grupo = L.featureGroup().addTo(map);
 
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
     const filtroPeriodoEl = document.getElementById("filtroPeriodo");
     const fechaRefEl = document.getElementById("fechaReferencia");
+    const btnActualizarEl = document.getElementById("btnActualizar");
 
     const hoyLocal = new Date();
     const yyyyHoy = hoyLocal.getFullYear();
@@ -266,34 +285,56 @@
       estadoCargaEl.textContent = `Mostrando: ${visibles} / ${tramosCargados.length} | Lectura: ${horaStr}`;
     }
 
+    async function cargarDatosSheet(forzada = false) {
+      if (cargandoAhora) return;
+      cargandoAhora = true;
+      btnActualizarEl.disabled = true;
+      estadoCargaEl.textContent = forzada ? "Forzando lectura del Sheet..." : "Cargando CSV...";
+
+      try {
+        const sep = CSV_URL.includes("?") ? "&" : "?";
+        const urlConCacheBuster = `${CSV_URL}${sep}_t=${Date.now()}`;
+        const r = await fetch(urlConCacheBuster, { cache: "no-store" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const txt = await r.text();
+        if (!txt || !txt.includes(",")) throw new Error("CSV vacío o inválido");
+
+        const [cab, ...filas] = txt.trim().split(/\r?\n/).map(parsearLineaCSV);
+        const nuevosTramos = [];
+
+        for (const f of filas) {
+          const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+          const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
+          const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
+
+          const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
+          const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
+          if (!p1 || !p2) continue;
+
+          const altDesde = obj.Altura_Desde || desde;
+          const altHasta = obj.Altura_Hasta || hasta;
+
+          nuevosTramos.push({ obj, p1, p2, desde, altDesde, altHasta });
+        }
+
+        tramosCargados = nuevosTramos;
+        ultimaActualizacion = Date.now();
+        haceCuantoEl.textContent = "Actualizado hace 0 s";
+        renderizarTramos();
+      } catch (err) {
+        estadoCargaEl.textContent = `Error al leer Sheet: ${err.message || "red/bloqueo"}`;
+        haceCuantoEl.textContent = "Tocá Forzar actualización para reintentar";
+      } finally {
+        cargandoAhora = false;
+        btnActualizarEl.disabled = false;
+      }
+    }
+
     filtroPeriodoEl.addEventListener("change", renderizarTramos);
     fechaRefEl.addEventListener("change", renderizarTramos);
+    btnActualizarEl.addEventListener("click", () => cargarDatosSheet(true));
 
-    fetch(CSV_URL).then(r => r.text()).then(async txt => {
-      const [cab, ...filas] = txt.trim().split(/\r?\n/).map(parsearLineaCSV);
-      tramosCargados = [];
-
-      for (const f of filas) {
-        const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
-        const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
-        const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
-
-        const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
-        const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
-        if (!p1 || !p2) continue;
-
-        const altDesde = obj.Altura_Desde || desde;
-        const altHasta = obj.Altura_Hasta || hasta;
-
-        tramosCargados.push({ obj, p1, p2, desde, altDesde, altHasta });
-      }
-
-      ultimaActualizacion = Date.now();
-      haceCuantoEl.textContent = "Actualizado hace 0 s";
-      renderizarTramos();
-    }).catch(() => {
-      estadoCargaEl.textContent = "Error al leer el CSV del Sheet";
-    });
+    cargarDatosSheet(false);
   </script>
 </body>
 </html>
