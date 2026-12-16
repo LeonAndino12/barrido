@@ -110,29 +110,32 @@
       let dibujados = 0;
 
       for (const f of filas) {
-        const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
-        const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
-        const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
+  const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+  const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
+  const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
 
-        const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
-        const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
-        if (!p1 || !p2) continue;
+  const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
+  const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
+  if (obj.ID === "BAR-13" || obj.ID === "BAR-30") {
+    console.log(obj.ID, "Coord_Desde:", obj.Coord_Desde, "p1:", p1, "| Coord_Hasta:", obj.Coord_Hasta, "p2:", p2);
+  }
+  if (!p1 || !p2) continue;
 
-        const altDesde = obj.Altura_Desde || desde;
-        const altHasta = obj.Altura_Hasta || hasta;
+  const altDesde = obj.Altura_Desde || desde;
+  const altHasta = obj.Altura_Hasta || hasta;
 
-        L.polyline([p1, p2], { color: color(obj), weight: 6 })
-          .bindPopup(`
-            <b>${obj.Calle || desde}</b><br>
-            <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
-            <b>Desde:</b> ${altDesde}<br>
-            <b>Hasta:</b> ${altHasta}<br>
-            <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
-            <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
-          `)
-          .addTo(grupo);
-        dibujados++;
-      }
+  L.polyline([p1, p2], { color: color(obj), weight: 6 })
+    .bindPopup(`
+      <b>${obj.Calle || desde}</b><br>
+      <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
+      <b>Desde:</b> ${altDesde}<br>
+      <b>Hasta:</b> ${altHasta}<br>
+      <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
+      <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
+    `)
+    .addTo(grupo);
+  dibujados++;
+}
 
       ultimaActualizacion = Date.now();
       const horaStr = new Date(ultimaActualizacion).toLocaleTimeString("es-AR");
