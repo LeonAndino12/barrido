@@ -51,9 +51,19 @@
         const p2 = await punto(hasta);
         if (!p1 || !p2) continue;
 
-        L.polyline([p1, p2], { color: color(obj), weight: 6 })
-          .bindPopup(`<b>${obj.Calle || desde}</b><br>${desde} → ${hasta}<br>Cuadrilla: ${obj.Cuadrilla}<br>${obj.Observacion}`)
-          .addTo(grupo);
+const altDesde = obj.Altura_Desde || desde;
+const altHasta = obj.Altura_Hasta || hasta;
+
+L.polyline([p1, p2], { color: color(obj), weight: 6 })
+  .bindPopup(`
+    <b>${obj.Calle || desde}</b><br>
+    <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
+    <b>Desde:</b> ${altDesde}<br>
+    <b>Hasta:</b> ${altHasta}<br>
+    <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
+    <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
+  `)
+  .addTo(grupo);
       }
       if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
     });
