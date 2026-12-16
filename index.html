@@ -12,61 +12,67 @@
   <div id="map"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQC1RKkjuG68LEQnxVjd_vHJStGyyclsa0g70uYAzOlolmSZkKOsNqzpLFhqJ_d63lr11XO2R0k2tYu/pub?gid=0&single=true&output=csv";
-    const map = L.map("map").setView([-34.665, -58.625], 14);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+  const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQC1RKkjuG68LEQnxVjd_vHJStGyyclsa0g70uYAzOlolmSZkKOsNqzpLFhqJ_d63lr11XO2R0k2tYu/pub?gid=0&single=true&output=csv";
+  const map = L.map("map").setView([-34.665, -58.625], 14);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
 
-    const cache = JSON.parse(localStorage.getItem("geo_moron") || "{}");
-    const pausa = ms => new Promise(r => setTimeout(r, ms));
+  const cache = JSON.parse(localStorage.getItem("geo_moron") || "{}");
+  const pausa = ms => new Promise(r => setTimeout(r, ms));
 
-    async function punto(dir) {
-      const q = `${dir}, Morón, Buenos Aires, Argentina`;
-      if (cache[q]) return cache[q];
-      await pausa(1100);
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
-      const data = await res.json();
-      if (!data[0]) return null;
-      cache[q] = [+data[0].lat, +data[0].lon];
-      localStorage.setItem("geo_moron", JSON.stringify(cache));
-      return cache[q];
+  function leerCoord(txt) {
+    if (!txt || !txt.includes(",")) return null;
+    const [lat, lon] = txt.split(",").map(n => parseFloat(n.trim()));
+    return (!isNaN(lat) && !isNaN(lon)) ? [lat, lon] : null;
+  }
+
+  async function punto(dir) {
+    const q = `${dir}, Morón, Buenos Aires, Argentina`;
+    if (cache[q]) return cache[q];
+    await pausa(1100);
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (!data[0]) return null;
+    cache[q] = [+data[0].lat, +data[0].lon];
+    localStorage.setItem("geo_moron", JSON.stringify(cache));
+    return cache[q];
+  }
+
+  function color(fila) {
+    const d = (fila.Demanda || "").toLowerCase();
+    if (d.includes("alta")) return "#dc2626";
+    if (d.includes("media")) return "#eab308";
+    return "#16a34a";
+  }
+
+  fetch(CSV_URL).then(r => r.text()).then(async txt => {
+    const [cab, ...filas] = txt.trim().split(/\r?\n/).map(l => l.split(",").map(c => c.replace(/^"|"$/g, "").trim()));
+    const grupo = L.featureGroup().addTo(map);
+
+    for (const f of filas) {
+      const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+      const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
+      const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
+
+      const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
+      const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
+      if (!p1 || !p2) continue;
+
+      const altDesde = obj.Altura_Desde || desde;
+      const altHasta = obj.Altura_Hasta || hasta;
+
+      L.polyline([p1, p2], { color: color(obj), weight: 6 })
+        .bindPopup(`
+          <b>${obj.Calle || desde}</b><br>
+          <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
+          <b>Desde:</b> ${altDesde}<br>
+          <b>Hasta:</b> ${altHasta}<br>
+          <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
+          <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
+        `)
+        .addTo(grupo);
     }
-
-    function color(fila) {
-      const d = (fila.Demanda || "").toLowerCase();
-      if (d.includes("alta")) return "#dc2626";
-      if (d.includes("media")) return "#eab308";
-      return "#16a34a";
-    }
-
-    fetch(CSV_URL).then(r => r.text()).then(async txt => {
-      const [cab, ...filas] = txt.trim().split(/\r?\n/).map(l => l.split(",").map(c => c.replace(/^"|"$/g, "").trim()));
-      const idx = n => cab.indexOf(n);
-      const grupo = L.featureGroup().addTo(map);
-
-      for (const f of filas) {
-        const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
-        const desde = obj.Desde || `${obj.Calle} ${obj.Altura_Desde}`;
-        const hasta = obj.Hasta || `${obj.Calle} ${obj.Altura_Hasta}`;
-        const p1 = await punto(desde);
-        const p2 = await punto(hasta);
-        if (!p1 || !p2) continue;
-
-const altDesde = obj.Altura_Desde || desde;
-const altHasta = obj.Altura_Hasta || hasta;
-
-L.polyline([p1, p2], { color: color(obj), weight: 6 })
-  .bindPopup(`
-    <b>${obj.Calle || desde}</b><br>
-    <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
-    <b>Desde:</b> ${altDesde}<br>
-    <b>Hasta:</b> ${altHasta}<br>
-    <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
-    <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
-  `)
-  .addTo(grupo);
-      }
-      if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
-    });
-  </script>
+    if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
+  });
+</script>
 </body>
 </html>
