@@ -6,6 +6,40 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     html, body, #map { margin: 0; height: 100%; font-family: Arial, sans-serif; }
+    .panel-filtros {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.96);
+      color: #0f172a;
+      padding: 12px 14px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 220px;
+    }
+    .panel-filtros strong { font-size: 13px; }
+    .panel-filtros label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
+    .panel-filtros select, .panel-filtros input {
+      padding: 5px 7px;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    .leyenda {
+      border-top: 1px solid #e2e8f0;
+      padding-top: 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+    }
+    .leyenda span { display: flex; align-items: center; gap: 6px; }
+    .punto-color { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
     .consola-sheet {
       position: fixed;
       bottom: 14px;
@@ -25,6 +59,29 @@
 </head>
 <body>
   <div id="map"></div>
+
+  <div class="panel-filtros">
+    <strong>Filtro por antigüedad</strong>
+    <label>
+      Período
+      <select id="filtroPeriodo">
+        <option value="todos">Todos los tramos</option>
+        <option value="7">Semanal (últimos 7 días)</option>
+        <option value="15">Quincenal (últimos 15 días)</option>
+        <option value="30">Mensual (últimos 30 días)</option>
+      </select>
+    </label>
+    <label>
+      Fecha de referencia
+      <input type="date" id="fechaReferencia" />
+    </label>
+    <div class="leyenda">
+      <span><i class="punto-color" style="background:#16a34a;"></i> 0 a 7 días (Semanal)</span>
+      <span><i class="punto-color" style="background:#eab308;"></i> 8 a 15 días (Quincenal)</span>
+      <span><i class="punto-color" style="background:#dc2626;"></i> +15 días o sin fecha</span>
+    </div>
+  </div>
+
   <div class="consola-sheet" id="consolaSheet">
     <strong>Consola de datos (Sheet)</strong>
     <div id="estadoCarga">Cargando CSV...</div>
@@ -40,9 +97,20 @@
     const cache = JSON.parse(localStorage.getItem("geo_moron") || "{}");
     const pausa = ms => new Promise(r => setTimeout(r, ms));
     let ultimaActualizacion = null;
+    let tramosCargados = [];
+    const grupo = L.featureGroup().addTo(map);
 
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
+    const filtroPeriodoEl = document.getElementById("filtroPeriodo");
+    const fechaRefEl = document.getElementById("fechaReferencia");
+
+    // Inicializar fecha de referencia en hoy (YYYY-MM-DD)
+    const hoyLocal = new Date();
+    const yyyyHoy = hoyLocal.getFullYear();
+    const mmHoy = String(hoyLocal.getMonth() + 1).padStart(2, "0");
+    const ddHoy = String(hoyLocal.getDate()).padStart(2, "0");
+    fechaRefEl.value = `${yyyyHoy}-${mmHoy}-${ddHoy}`;
 
     function formatearHaceCuanto(msDiff) {
       const seg = Math.max(0, Math.floor(msDiff / 1000));
@@ -85,6 +153,47 @@
       return (partes.length === 2 && !isNaN(partes[0]) && !isNaN(partes[1])) ? partes : null;
     }
 
+    function parsearFechaBarrido(fechaTxt, anioPorDefecto) {
+      if (!fechaTxt) return null;
+      const limpio = String(fechaTxt).trim();
+      // Soporta DD/MM, DD-MM, DD/MM/YYYY o YYYY-MM-DD
+      if (/^\d{4}-\d{2}-\d{2}$/.test(limpio)) {
+        const [y, m, d] = limpio.split("-").map(Number);
+        const dt = new Date(y, m - 1, d);
+        return isNaN(dt.getTime()) ? null : dt;
+      }
+      const partes = limpio.split(/[\/\-]/).map(Number);
+      if (partes.length >= 2 && partes.every(n => !isNaN(n))) {
+        const dia = partes[0];
+        const mes = partes[1] - 1;
+        const anio = partes[2] ? (partes[2] < 100 ? 2000 + partes[2] : partes[2]) : anioPorDefecto;
+        const dt = new Date(anio, mes, dia);
+        return isNaN(dt.getTime()) ? null : dt;
+      }
+      return null;
+    }
+
+    function obtenerFechaReferencia() {
+      if (!fechaRefEl.value) return new Date(yyyyHoy, hoyLocal.getMonth(), hoyLocal.getDate());
+      const [y, m, d] = fechaRefEl.value.split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function diasDesdeBarrido(fechaTxt, fechaRef) {
+      const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
+      if (!dt) return null;
+      const inicioRef = new Date(fechaRef.getFullYear(), fechaRef.getMonth(), fechaRef.getDate()).getTime();
+      const inicioBarrido = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      return Math.floor((inicioRef - inicioBarrido) / (1000 * 60 * 60 * 24));
+    }
+
+    function colorPorAntiguedad(dias) {
+      if (dias === null || isNaN(dias) || dias < 0) return "#dc2626";
+      if (dias <= 7) return "#16a34a";  // Semanal
+      if (dias <= 15) return "#eab308"; // Quincenal
+      return "#dc2626";                 // Más de 15 días
+    }
+
     async function punto(dir) {
       const q = `${dir}, Morón, Buenos Aires, Argentina`;
       if (cache[q]) return cache[q];
@@ -97,52 +206,66 @@
       return cache[q];
     }
 
-    function color(fila) {
-      const d = (fila.Demanda || "").toLowerCase();
-      if (d.includes("alta")) return "#dc2626";
-      if (d.includes("media")) return "#eab308";
-      return "#16a34a";
+    function renderizarTramos() {
+      grupo.clearLayers();
+      const periodo = filtroPeriodoEl.value;
+      const maxDias = periodo === "todos" ? Infinity : Number(periodo);
+      const fechaRef = obtenerFechaReferencia();
+
+      let visibles = 0;
+      for (const item of tramosCargados) {
+        const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
+        if (maxDias !== Infinity) {
+          if (dias === null || dias < 0 || dias > maxDias) continue;
+        }
+
+        const textoAntiguedad = dias === null
+          ? "Fecha no válida"
+          : (dias === 0 ? "Hoy" : `Hace ${dias} día${dias === 1 ? "" : "s"}`);
+
+        L.polyline([item.p1, item.p2], { color: colorPorAntiguedad(dias), weight: 6 })
+          .bindPopup(`
+            <b>${item.obj.Calle || item.desde}</b><br>
+            <b>Fecha barrido:</b> ${item.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
+            <b>Desde:</b> ${item.altDesde}<br>
+            <b>Hasta:</b> ${item.altHasta}<br>
+            <b>Cuadrilla:</b> ${item.obj.Cuadrilla || "-"}<br>
+            <b>Observación:</b> ${item.obj.Observacion || "Sin observaciones"}
+          `)
+          .addTo(grupo);
+        visibles++;
+      }
+
+      const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
+      estadoCargaEl.textContent = `Mostrando: ${visibles} / ${tramosCargados.length} | Lectura: ${horaStr}`;
+      if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
     }
+
+    filtroPeriodoEl.addEventListener("change", renderizarTramos);
+    fechaRefEl.addEventListener("change", renderizarTramos);
 
     fetch(CSV_URL).then(r => r.text()).then(async txt => {
       const [cab, ...filas] = txt.trim().split(/\r?\n/).map(parsearLineaCSV);
-      const grupo = L.featureGroup().addTo(map);
-      let dibujados = 0;
+      tramosCargados = [];
 
       for (const f of filas) {
-  const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
-  const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
-  const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
+        const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+        const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
+        const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
 
-  const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
-  const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
-  if (obj.ID === "BAR-13" || obj.ID === "BAR-30") {
-    console.log(obj.ID, "Coord_Desde:", obj.Coord_Desde, "p1:", p1, "| Coord_Hasta:", obj.Coord_Hasta, "p2:", p2);
-  }
-  if (!p1 || !p2) continue;
+        const p1 = leerCoord(obj.Coord_Desde) || (desde ? await punto(desde) : null);
+        const p2 = leerCoord(obj.Coord_Hasta) || (hasta ? await punto(hasta) : null);
+        if (!p1 || !p2) continue;
 
-  const altDesde = obj.Altura_Desde || desde;
-  const altHasta = obj.Altura_Hasta || hasta;
+        const altDesde = obj.Altura_Desde || desde;
+        const altHasta = obj.Altura_Hasta || hasta;
 
-  L.polyline([p1, p2], { color: color(obj), weight: 6 })
-    .bindPopup(`
-      <b>${obj.Calle || desde}</b><br>
-      <b>Fecha barrido:</b> ${obj.Fecha || "Sin fecha"}<br>
-      <b>Desde:</b> ${altDesde}<br>
-      <b>Hasta:</b> ${altHasta}<br>
-      <b>Cuadrilla:</b> ${obj.Cuadrilla || "-"}<br>
-      <b>Observación:</b> ${obj.Observacion || "Sin observaciones"}
-    `)
-    .addTo(grupo);
-  dibujados++;
-}
+        tramosCargados.push({ obj, p1, p2, desde, altDesde, altHasta });
+      }
 
       ultimaActualizacion = Date.now();
-      const horaStr = new Date(ultimaActualizacion).toLocaleTimeString("es-AR");
-      estadoCargaEl.textContent = `Tramos: ${dibujados} | Última lectura: ${horaStr}`;
       haceCuantoEl.textContent = "Actualizado hace 0 s";
-
-      if (grupo.getLayers().length) map.fitBounds(grupo.getBounds().pad(0.15));
+      renderizarTramos();
     }).catch(() => {
       estadoCargaEl.textContent = "Error al leer el CSV del Sheet";
     });
