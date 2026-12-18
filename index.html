@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tramos Barrido, Basurales y Escombros - UGC N° 8 (Morón)</title>
+  <title>Tramos Barrido, Basurales, Escombros y Ramas - UGC N° 8 (Morón)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     html, body, #map { margin: 0; height: 100%; font-family: Arial, sans-serif; }
@@ -21,7 +21,7 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-width: 225px;
+      min-width: 230px;
       max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
@@ -67,6 +67,16 @@
       background: #ea580c;
       border: 2px solid #ffffff;
       box-shadow: 0 0 0 1px #7c2d12;
+      flex-shrink: 0;
+    }
+    .punto-ramas {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      background: #059669;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 0 1px #064e3b;
       flex-shrink: 0;
     }
     .consola-sheet {
@@ -128,12 +138,17 @@
       <input type="checkbox" id="mostrarEscombros" checked />
       Mostrar escombros (ESC)
     </label>
+    <label class="check-inline">
+      <input type="checkbox" id="mostrarRamas" checked />
+      Mostrar ramas (RAM)
+    </label>
     <div class="leyenda">
       <span><i class="punto-color" style="background:#16a34a;"></i> 0 a 7 días (Semanal)</span>
       <span><i class="punto-color" style="background:#eab308;"></i> 8 a 15 días (Quincenal)</span>
       <span><i class="punto-color" style="background:#dc2626;"></i> +15 días o sin fecha</span>
       <span><i class="punto-basural"></i> Punto de basural (BAS)</span>
       <span><i class="punto-escombros"></i> Punto de escombros (ESC)</span>
+      <span><i class="punto-ramas"></i> Acumulación de ramas (RAM)</span>
     </div>
   </div>
 
@@ -174,10 +189,12 @@
     let tramosCargados = [];
     let basuralesCargados = [];
     let escombrosCargados = [];
+    let ramasCargados = [];
     let cargandoAhora = false;
     const grupoTramos = L.featureGroup().addTo(map);
     const grupoBasurales = L.featureGroup().addTo(map);
     const grupoEscombros = L.featureGroup().addTo(map);
+    const grupoRamas = L.featureGroup().addTo(map);
 
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
@@ -185,6 +202,7 @@
     const fechaRefEl = document.getElementById("fechaReferencia");
     const mostrarBasuralesEl = document.getElementById("mostrarBasurales");
     const mostrarEscombrosEl = document.getElementById("mostrarEscombros");
+    const mostrarRamasEl = document.getElementById("mostrarRamas");
     const btnActualizarEl = document.getElementById("btnActualizar");
 
     const hoyLocal = new Date();
@@ -254,6 +272,13 @@
       return tipo.includes("escombro") || demanda.includes("escombro") || id.startsWith("ESC");
     }
 
+    function esFilaRamas(obj) {
+      const tipo = (obj.Tipo || "").toLowerCase();
+      const demanda = (obj.Demanda || "").toLowerCase();
+      const id = (obj.ID || "").toUpperCase();
+      return tipo.includes("rama") || demanda.includes("rama") || id.startsWith("RAM");
+    }
+
     function parsearFechaBarrido(fechaTxt, anioPorDefecto) {
       if (!fechaTxt) return null;
       const limpio = String(fechaTxt).trim();
@@ -312,6 +337,7 @@
       grupoTramos.clearLayers();
       grupoBasurales.clearLayers();
       grupoEscombros.clearLayers();
+      grupoRamas.clearLayers();
 
       const periodo = filtroPeriodoEl.value;
       const maxDias = periodo === "todos" ? Infinity : Number(periodo);
@@ -385,8 +411,30 @@
         }
       }
 
+      let ramasVisibles = 0;
+      if (mostrarRamasEl.checked) {
+        for (const r of ramasCargados) {
+          L.circleMarker(r.coord, {
+            radius: 8,
+            fillColor: "#059669",
+            color: "#ffffff",
+            weight: 2,
+            opacity: 1,
+            fillOpacity: 0.95
+          })
+            .bindPopup(`
+              <b>Ramas · ${r.obj.ID || ""}</b><br>
+              <b>Ubicación:</b> ${r.obj.Calle || "-"}<br>
+              <b>Fecha:</b> ${r.obj.Fecha || "Sin fecha"}<br>
+              <b>Observación:</b> ${r.obj.Observacion || "Sin observaciones"}
+            `)
+            .addTo(grupoRamas);
+          ramasVisibles++;
+        }
+      }
+
       const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
-      estadoCargaEl.textContent = `Tramos: ${tramosVisibles}/${tramosCargados.length} | BAS: ${basuralesVisibles} | ESC: ${escombrosVisibles} | ${horaStr}`;
+      estadoCargaEl.textContent = `Tramos: ${tramosVisibles}/${tramosCargados.length} | BAS: ${basuralesVisibles} | ESC: ${escombrosVisibles} | RAM: ${ramasVisibles} | ${horaStr}`;
     }
 
     async function cargarDatosSheet(forzada = false) {
@@ -407,6 +455,7 @@
         const nuevosTramos = [];
         const nuevosBasurales = [];
         const nuevosEscombros = [];
+        const nuevosRamas = [];
 
         for (const f of filas) {
           const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
@@ -422,6 +471,13 @@
             const ref = obj.Calle || obj.Desde || "";
             const coord = leerCoord(obj.Coord_Desde) || (ref ? await punto(ref) : null);
             if (coord) nuevosEscombros.push({ obj, coord });
+            continue;
+          }
+
+          if (esFilaRamas(obj)) {
+            const ref = obj.Calle || obj.Desde || "";
+            const coord = leerCoord(obj.Coord_Desde) || (ref ? await punto(ref) : null);
+            if (coord) nuevosRamas.push({ obj, coord });
             continue;
           }
 
@@ -441,6 +497,7 @@
         tramosCargados = nuevosTramos;
         basuralesCargados = nuevosBasurales;
         escombrosCargados = nuevosEscombros;
+        ramasCargados = nuevosRamas;
         ultimaActualizacion = Date.now();
         haceCuantoEl.textContent = "Actualizado hace 0 s";
         renderizarTramos();
@@ -457,6 +514,7 @@
     fechaRefEl.addEventListener("change", renderizarTramos);
     mostrarBasuralesEl.addEventListener("change", renderizarTramos);
     mostrarEscombrosEl.addEventListener("change", renderizarTramos);
+    mostrarRamasEl.addEventListener("change", renderizarTramos);
     btnActualizarEl.addEventListener("click", () => cargarDatosSheet(true));
 
     cargarDatosSheet(false);
