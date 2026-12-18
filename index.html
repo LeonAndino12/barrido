@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tramos Barrido - UGC N° 8 (Morón)</title>
+  <title>Tramos Barrido y Basurales - UGC N° 8 (Morón)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     html, body, #map { margin: 0; height: 100%; font-family: Arial, sans-serif; }
@@ -21,12 +21,19 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-width: 210px;
+      min-width: 215px;
       max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
     .panel-filtros label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
-    .panel-filtros select, .panel-filtros input {
+    .panel-filtros label.check-inline {
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .panel-filtros select, .panel-filtros input[type="date"] {
       padding: 5px 7px;
       border: 1px solid #cbd5e1;
       border-radius: 5px;
@@ -41,7 +48,17 @@
       font-size: 11px;
     }
     .leyenda span { display: flex; align-items: center; gap: 6px; }
-    .punto-color { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .punto-color { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .punto-basural {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      background: #7c3aed;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 0 1px #4c1d95;
+      flex-shrink: 0;
+    }
     .consola-sheet {
       position: fixed;
       bottom: 14px;
@@ -81,7 +98,7 @@
   <div class="panel-filtros">
     <strong>UGC N° 8 · Morón</strong>
     <label>
-      Período
+      Período (barrido)
       <select id="filtroPeriodo">
         <option value="todos">Todos los tramos</option>
         <option value="7">Semanal (últimos 7 días)</option>
@@ -93,10 +110,15 @@
       Fecha de referencia
       <input type="date" id="fechaReferencia" />
     </label>
+    <label class="check-inline">
+      <input type="checkbox" id="mostrarBasurales" checked />
+      Mostrar puntos de basurales
+    </label>
     <div class="leyenda">
       <span><i class="punto-color" style="background:#16a34a;"></i> 0 a 7 días (Semanal)</span>
       <span><i class="punto-color" style="background:#eab308;"></i> 8 a 15 días (Quincenal)</span>
       <span><i class="punto-color" style="background:#dc2626;"></i> +15 días o sin fecha</span>
+      <span><i class="punto-basural"></i> Punto de basural</span>
     </div>
   </div>
 
@@ -135,13 +157,16 @@
     const pausa = ms => new Promise(r => setTimeout(r, ms));
     let ultimaActualizacion = null;
     let tramosCargados = [];
+    let basuralesCargados = [];
     let cargandoAhora = false;
-    const grupo = L.featureGroup().addTo(map);
+    const grupoTramos = L.featureGroup().addTo(map);
+    const grupoBasurales = L.featureGroup().addTo(map);
 
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
     const filtroPeriodoEl = document.getElementById("filtroPeriodo");
     const fechaRefEl = document.getElementById("fechaReferencia");
+    const mostrarBasuralesEl = document.getElementById("mostrarBasurales");
     const btnActualizarEl = document.getElementById("btnActualizar");
 
     const hoyLocal = new Date();
@@ -195,6 +220,13 @@
       const partes = limpio.split(sep).map(n => parseFloat(n.trim()));
       if (partes.length !== 2 || isNaN(partes[0]) || isNaN(partes[1])) return null;
       return dentroDeMoron(partes) ? partes : null;
+    }
+
+    function esFilaBasural(obj) {
+      const tipo = (obj.Tipo || "").toLowerCase();
+      const demanda = (obj.Demanda || "").toLowerCase();
+      const id = (obj.ID || "").toUpperCase();
+      return tipo.includes("basural") || demanda.includes("basural") || id.startsWith("BAS");
     }
 
     function parsearFechaBarrido(fechaTxt, anioPorDefecto) {
@@ -252,12 +284,14 @@
     }
 
     function renderizarTramos() {
-      grupo.clearLayers();
+      grupoTramos.clearLayers();
+      grupoBasurales.clearLayers();
+
       const periodo = filtroPeriodoEl.value;
       const maxDias = periodo === "todos" ? Infinity : Number(periodo);
       const fechaRef = obtenerFechaReferencia();
 
-      let visibles = 0;
+      let tramosVisibles = 0;
       for (const item of tramosCargados) {
         const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
         if (maxDias !== Infinity) {
@@ -277,12 +311,34 @@
             <b>Cuadrilla:</b> ${item.obj.Cuadrilla || "-"}<br>
             <b>Observación:</b> ${item.obj.Observacion || "Sin observaciones"}
           `)
-          .addTo(grupo);
-        visibles++;
+          .addTo(grupoTramos);
+        tramosVisibles++;
+      }
+
+      let basuralesVisibles = 0;
+      if (mostrarBasuralesEl.checked) {
+        for (const b of basuralesCargados) {
+          L.circleMarker(b.coord, {
+            radius: 8,
+            fillColor: "#7c3aed",
+            color: "#ffffff",
+            weight: 2,
+            opacity: 1,
+            fillOpacity: 0.95
+          })
+            .bindPopup(`
+              <b>Basural · ${b.obj.ID || ""}</b><br>
+              <b>Ubicación:</b> ${b.obj.Calle || "-"}<br>
+              <b>Fecha:</b> ${b.obj.Fecha || "Sin fecha"}<br>
+              <b>Observación:</b> ${b.obj.Observacion || "Sin observaciones"}
+            `)
+            .addTo(grupoBasurales);
+          basuralesVisibles++;
+        }
       }
 
       const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
-      estadoCargaEl.textContent = `Mostrando: ${visibles} / ${tramosCargados.length} | Lectura: ${horaStr}`;
+      estadoCargaEl.textContent = `Tramos: ${tramosVisibles}/${tramosCargados.length} | Basurales: ${basuralesVisibles} | ${horaStr}`;
     }
 
     async function cargarDatosSheet(forzada = false) {
@@ -301,9 +357,18 @@
 
         const [cab, ...filas] = txt.trim().split(/\r?\n/).map(parsearLineaCSV);
         const nuevosTramos = [];
+        const nuevosBasurales = [];
 
         for (const f of filas) {
           const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+
+          if (esFilaBasural(obj)) {
+            const ref = obj.Calle || obj.Desde || "";
+            const coord = leerCoord(obj.Coord_Desde) || (ref ? await punto(ref) : null);
+            if (coord) nuevosBasurales.push({ obj, coord });
+            continue;
+          }
+
           const desde = obj.Desde || `${obj.Calle || ""} ${obj.Altura_Desde || ""}`.trim();
           const hasta = obj.Hasta || `${obj.Calle || ""} ${obj.Altura_Hasta || ""}`.trim();
 
@@ -318,6 +383,7 @@
         }
 
         tramosCargados = nuevosTramos;
+        basuralesCargados = nuevosBasurales;
         ultimaActualizacion = Date.now();
         haceCuantoEl.textContent = "Actualizado hace 0 s";
         renderizarTramos();
@@ -332,6 +398,7 @@
 
     filtroPeriodoEl.addEventListener("change", renderizarTramos);
     fechaRefEl.addEventListener("change", renderizarTramos);
+    mostrarBasuralesEl.addEventListener("change", renderizarTramos);
     btnActualizarEl.addEventListener("click", () => cargarDatosSheet(true));
 
     cargarDatosSheet(false);
