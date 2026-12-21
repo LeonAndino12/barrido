@@ -21,7 +21,7 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-width: 230px;
+      min-width: 235px;
       max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
@@ -49,6 +49,7 @@
     }
     .leyenda span { display: flex; align-items: center; gap: 6px; }
     .punto-color { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .linea-barrido { width: 14px; height: 4px; border-radius: 2px; display: inline-block; background: #16a34a; flex-shrink: 0; }
     .punto-basural {
       width: 10px;
       height: 10px;
@@ -118,17 +119,21 @@
   <div class="panel-filtros">
     <strong>UGC N° 8 · Morón</strong>
     <label>
-      Período (barrido)
+      Consulta temporal
       <select id="filtroPeriodo">
-        <option value="todos">Todos los tramos</option>
-        <option value="7">Semanal (últimos 7 días)</option>
-        <option value="15">Quincenal (últimos 15 días)</option>
-        <option value="30">Mensual (últimos 30 días)</option>
+        <option value="todos">Todos los registros</option>
+        <option value="semana">Por semana (Lun a Dom)</option>
+        <option value="15">Quincenal (15 días)</option>
+        <option value="30">Mensual (30 días)</option>
       </select>
     </label>
     <label>
       Fecha de referencia
       <input type="date" id="fechaReferencia" />
+    </label>
+    <label class="check-inline">
+      <input type="checkbox" id="mostrarBarrido" checked />
+      Mostrar barrido (BAR)
     </label>
     <label class="check-inline">
       <input type="checkbox" id="mostrarBasurales" checked />
@@ -143,12 +148,13 @@
       Mostrar ramas (RAM)
     </label>
     <div class="leyenda">
-      <span><i class="punto-color" style="background:#16a34a;"></i> 0 a 7 días (Semanal)</span>
-      <span><i class="punto-color" style="background:#eab308;"></i> 8 a 15 días (Quincenal)</span>
+      <span><i class="linea-barrido"></i> Barrido (BAR)</span>
+      <span><i class="punto-color" style="background:#16a34a;"></i> 0 a 7 días</span>
+      <span><i class="punto-color" style="background:#eab308;"></i> 8 a 15 días</span>
       <span><i class="punto-color" style="background:#dc2626;"></i> +15 días o sin fecha</span>
-      <span><i class="punto-basural"></i> Punto de basural (BAS)</span>
-      <span><i class="punto-escombros"></i> Punto de escombros (ESC)</span>
-      <span><i class="punto-ramas"></i> Acumulación de ramas (RAM)</span>
+      <span><i class="punto-basural"></i> Basural (BAS)</span>
+      <span><i class="punto-escombros"></i> Escombros (ESC)</span>
+      <span><i class="punto-ramas"></i> Ramas (RAM)</span>
     </div>
   </div>
 
@@ -200,6 +206,7 @@
     const haceCuantoEl = document.getElementById("haceCuanto");
     const filtroPeriodoEl = document.getElementById("filtroPeriodo");
     const fechaRefEl = document.getElementById("fechaReferencia");
+    const mostrarBarridoEl = document.getElementById("mostrarBarrido");
     const mostrarBasuralesEl = document.getElementById("mostrarBasurales");
     const mostrarEscombrosEl = document.getElementById("mostrarEscombros");
     const mostrarRamasEl = document.getElementById("mostrarRamas");
@@ -304,6 +311,28 @@
       return new Date(y, m - 1, d);
     }
 
+    function rangoSemanaCalendario(fechaRef) {
+      const inicio = new Date(fechaRef.getFullYear(), fechaRef.getMonth(), fechaRef.getDate());
+      const diaSemana = inicio.getDay(); // 0 = Dom, 1 = Lun ... 6 = Sab
+      const diffLunes = diaSemana === 0 ? -6 : 1 - diaSemana;
+      inicio.setDate(inicio.getDate() + diffLunes);
+      const fin = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 6, 23, 59, 59, 999);
+      return { inicioMs: inicio.getTime(), finMs: fin.getTime() };
+    }
+
+    function pasaFiltroTemporal(fechaTxt, periodo, fechaRef, semanaObj) {
+      if (periodo === "todos") return true;
+      const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
+      if (!dt) return false;
+      const dtMs = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      if (periodo === "semana") {
+        return dtMs >= semanaObj.inicioMs && dtMs <= semanaObj.finMs;
+      }
+      const maxDias = Number(periodo);
+      const dias = diasDesdeBarrido(fechaTxt, fechaRef);
+      return dias !== null && dias >= 0 && dias <= maxDias;
+    }
+
     function diasDesdeBarrido(fechaTxt, fechaRef) {
       const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
       if (!dt) return null;
@@ -340,48 +369,53 @@
       grupoRamas.clearLayers();
 
       const periodo = filtroPeriodoEl.value;
-      const maxDias = periodo === "todos" ? Infinity : Number(periodo);
       const fechaRef = obtenerFechaReferencia();
+      const semanaObj = rangoSemanaCalendario(fechaRef);
 
       let tramosVisibles = 0;
-      for (const item of tramosCargados) {
-        const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
-        if (maxDias !== Infinity) {
-          if (dias === null || dias < 0 || dias > maxDias) continue;
+      if (mostrarBarridoEl.checked) {
+        for (const item of tramosCargados) {
+          if (!pasaFiltroTemporal(item.obj.Fecha, periodo, fechaRef, semanaObj)) continue;
+          const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
+          const textoAntiguedad = dias === null
+            ? "Fecha no válida"
+            : (dias === 0 ? "Hoy" : `Hace ${dias} día${dias === 1 ? "" : "s"}`);
+
+          L.polyline([item.p1, item.p2], { color: colorPorAntiguedad(dias), weight: 6 })
+            .bindPopup(`
+              <b>${item.obj.Calle || item.desde}</b><br>
+              <b>Fecha barrido:</b> ${item.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
+              <b>Desde:</b> ${item.altDesde}<br>
+              <b>Hasta:</b> ${item.altHasta}<br>
+              <b>Cuadrilla:</b> ${item.obj.Cuadrilla || "-"}<br>
+              <b>Observación:</b> ${item.obj.Observacion || "Sin observaciones"}
+            `)
+            .addTo(grupoTramos);
+          tramosVisibles++;
         }
-
-        const textoAntiguedad = dias === null
-          ? "Fecha no válida"
-          : (dias === 0 ? "Hoy" : `Hace ${dias} día${dias === 1 ? "" : "s"}`);
-
-        L.polyline([item.p1, item.p2], { color: colorPorAntiguedad(dias), weight: 6 })
-          .bindPopup(`
-            <b>${item.obj.Calle || item.desde}</b><br>
-            <b>Fecha barrido:</b> ${item.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
-            <b>Desde:</b> ${item.altDesde}<br>
-            <b>Hasta:</b> ${item.altHasta}<br>
-            <b>Cuadrilla:</b> ${item.obj.Cuadrilla || "-"}<br>
-            <b>Observación:</b> ${item.obj.Observacion || "Sin observaciones"}
-          `)
-          .addTo(grupoTramos);
-        tramosVisibles++;
       }
 
       let basuralesVisibles = 0;
       if (mostrarBasuralesEl.checked) {
         for (const b of basuralesCargados) {
+          if (!pasaFiltroTemporal(b.obj.Fecha, periodo, fechaRef, semanaObj)) continue;
+          const dias = diasDesdeBarrido(b.obj.Fecha, fechaRef);
+          const textoAntiguedad = dias === null
+            ? "Fecha no válida"
+            : (dias === 0 ? "Hoy" : `Hace ${dias} día${dias === 1 ? "" : "s"}`);
+
           L.circleMarker(b.coord, {
             radius: 8,
             fillColor: "#7c3aed",
-            color: "#ffffff",
-            weight: 2,
+            color: colorPorAntiguedad(dias),
+            weight: 3,
             opacity: 1,
             fillOpacity: 0.95
           })
             .bindPopup(`
               <b>Basural · ${b.obj.ID || ""}</b><br>
               <b>Ubicación:</b> ${b.obj.Calle || "-"}<br>
-              <b>Fecha:</b> ${b.obj.Fecha || "Sin fecha"}<br>
+              <b>Fecha:</b> ${b.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
               <b>Observación:</b> ${b.obj.Observacion || "Sin observaciones"}
             `)
             .addTo(grupoBasurales);
@@ -434,7 +468,7 @@
       }
 
       const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
-      estadoCargaEl.textContent = `Tramos: ${tramosVisibles}/${tramosCargados.length} | BAS: ${basuralesVisibles} | ESC: ${escombrosVisibles} | RAM: ${ramasVisibles} | ${horaStr}`;
+      estadoCargaEl.textContent = `BAR: ${tramosVisibles}/${tramosCargados.length} | BAS: ${basuralesVisibles}/${basuralesCargados.length} | ESC: ${escombrosVisibles} | RAM: ${ramasVisibles} | ${horaStr}`;
     }
 
     async function cargarDatosSheet(forzada = false) {
@@ -512,6 +546,7 @@
 
     filtroPeriodoEl.addEventListener("change", renderizarTramos);
     fechaRefEl.addEventListener("change", renderizarTramos);
+    mostrarBarridoEl.addEventListener("change", renderizarTramos);
     mostrarBasuralesEl.addEventListener("change", renderizarTramos);
     mostrarEscombrosEl.addEventListener("change", renderizarTramos);
     mostrarRamasEl.addEventListener("change", renderizarTramos);
