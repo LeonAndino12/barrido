@@ -21,7 +21,7 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-width: 240px;
+      min-width: 245px;
       max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
@@ -39,11 +39,28 @@
       border-radius: 5px;
       font-size: 12px;
       flex: 1;
+      min-width: 0;
     }
-    .fila-calendario {
+    .cabecera-rango {
       display: flex;
-      gap: 5px;
       align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .grupo-botones-rango {
+      display: flex;
+      gap: 4px;
+    }
+    .fila-fechas {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .fila-fechas span {
+      font-size: 11px;
+      color: #475569;
+      font-weight: 600;
     }
     .btn-calendario, .btn-limpiar-fecha {
       border: 1px solid #cbd5e1;
@@ -53,7 +70,7 @@
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      padding: 5px 8px;
+      padding: 3px 7px;
     }
     .btn-calendario.activo {
       background: #0f172a;
@@ -143,7 +160,7 @@
       Consulta temporal
       <select id="filtroPeriodo">
         <option value="todos">Todos los registros</option>
-        <option value="dia">Fecha exacta (calendario)</option>
+        <option value="rango">Rango (Desde - Hasta)</option>
         <option value="sem1">Semana 1 (días 1 al 7)</option>
         <option value="sem2">Semana 2 (días 8 al 14)</option>
         <option value="sem3">Semana 3 (días 15 al 21)</option>
@@ -151,14 +168,23 @@
         <option value="mensual">Mensual (últimos 30 días)</option>
       </select>
     </label>
-    <label>
-      Fecha de referencia / calendario
-      <div class="fila-calendario">
-        <button type="button" class="btn-calendario" id="btnCalendario" title="Abrir calendario">📅</button>
-        <input type="date" id="fechaReferencia" />
-        <button type="button" class="btn-limpiar-fecha" id="btnLimpiarFecha" title="Volver a todos">×</button>
+    <div>
+      <div class="cabecera-rango">
+        <span>Calendario (Desde / Hasta)</span>
+        <div class="grupo-botones-rango">
+          <button type="button" class="btn-calendario" id="btnCalendario" title="Seleccionar rango en calendario">📅</button>
+          <button type="button" class="btn-limpiar-fecha" id="btnLimpiarFecha" title="Volver a todos">×</button>
+        </div>
       </div>
-    </label>
+      <div class="fila-fechas" style="margin-top:4px;">
+        <span>Desde</span>
+        <input type="date" id="fechaDesde" />
+      </div>
+      <div class="fila-fechas" style="margin-top:4px;">
+        <span>Hasta</span>
+        <input type="date" id="fechaHasta" />
+      </div>
+    </div>
     <label class="check-inline">
       <input type="checkbox" id="mostrarBarrido" checked />
       Mostrar barrido (BAR)
@@ -233,7 +259,8 @@
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
     const filtroPeriodoEl = document.getElementById("filtroPeriodo");
-    const fechaRefEl = document.getElementById("fechaReferencia");
+    const fechaDesdeEl = document.getElementById("fechaDesde");
+    const fechaHastaEl = document.getElementById("fechaHasta");
     const btnCalendarioEl = document.getElementById("btnCalendario");
     const btnLimpiarFechaEl = document.getElementById("btnLimpiarFecha");
     const mostrarBarridoEl = document.getElementById("mostrarBarrido");
@@ -246,7 +273,9 @@
     const yyyyHoy = hoyLocal.getFullYear();
     const mmHoy = String(hoyLocal.getMonth() + 1).padStart(2, "0");
     const ddHoy = String(hoyLocal.getDate()).padStart(2, "0");
-    fechaRefEl.value = `${yyyyHoy}-${mmHoy}-${ddHoy}`;
+    const hoyISO = `${yyyyHoy}-${mmHoy}-${ddHoy}`;
+    fechaDesdeEl.value = hoyISO;
+    fechaHastaEl.value = hoyISO;
 
     function formatearHaceCuanto(msDiff) {
       const seg = Math.max(0, Math.floor(msDiff / 1000));
@@ -335,10 +364,14 @@
       return null;
     }
 
-    function obtenerFechaReferencia() {
-      if (!fechaRefEl.value) return new Date(yyyyHoy, hoyLocal.getMonth(), hoyLocal.getDate());
-      const [y, m, d] = fechaRefEl.value.split("-").map(Number);
+    function fechaISOaDate(iso, fallback) {
+      if (!iso) return fallback;
+      const [y, m, d] = iso.split("-").map(Number);
       return new Date(y, m - 1, d);
+    }
+
+    function obtenerFechaReferencia() {
+      return fechaISOaDate(fechaHastaEl.value || fechaDesdeEl.value, new Date(yyyyHoy, hoyLocal.getMonth(), hoyLocal.getDate()));
     }
 
     function semanaDelMes(dia) {
@@ -360,13 +393,19 @@
       if (periodo === "todos") return true;
       const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
       if (!dt) return false;
+      const dtMs = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
 
-      if (periodo === "dia") {
-        return (
-          dt.getFullYear() === fechaRef.getFullYear() &&
-          dt.getMonth() === fechaRef.getMonth() &&
-          dt.getDate() === fechaRef.getDate()
-        );
+      if (periodo === "rango") {
+        let desdeDt = fechaDesdeEl.value ? fechaISOaDate(fechaDesdeEl.value, null) : null;
+        let hastaDt = fechaHastaEl.value ? fechaISOaDate(fechaHastaEl.value, null) : null;
+        if (desdeDt && hastaDt && desdeDt > hastaDt) {
+          const tmp = desdeDt;
+          desdeDt = hastaDt;
+          hastaDt = tmp;
+        }
+        if (desdeDt && dtMs < desdeDt.getTime()) return false;
+        if (hastaDt && dtMs > hastaDt.getTime()) return false;
+        return true;
       }
 
       if (periodo === "mensual") {
@@ -404,7 +443,7 @@
     }
 
     function actualizarEstadoCalendario() {
-      btnCalendarioEl.classList.toggle("activo", filtroPeriodoEl.value === "dia");
+      btnCalendarioEl.classList.toggle("activo", filtroPeriodoEl.value === "rango");
     }
 
     function renderizarTramos() {
@@ -590,12 +629,12 @@
     }
 
     btnCalendarioEl.addEventListener("click", () => {
-      filtroPeriodoEl.value = "dia";
+      filtroPeriodoEl.value = "rango";
       renderizarTramos();
-      if (typeof fechaRefEl.showPicker === "function") {
-        fechaRefEl.showPicker();
+      if (typeof fechaDesdeEl.showPicker === "function") {
+        fechaDesdeEl.showPicker();
       } else {
-        fechaRefEl.focus();
+        fechaDesdeEl.focus();
       }
     });
 
@@ -604,13 +643,16 @@
       renderizarTramos();
     });
 
-    filtroPeriodoEl.addEventListener("change", renderizarTramos);
-    fechaRefEl.addEventListener("change", () => {
+    function onCambioRango() {
       if (filtroPeriodoEl.value === "todos") {
-        filtroPeriodoEl.value = "dia";
+        filtroPeriodoEl.value = "rango";
       }
       renderizarTramos();
-    });
+    }
+
+    filtroPeriodoEl.addEventListener("change", renderizarTramos);
+    fechaDesdeEl.addEventListener("change", onCambioRango);
+    fechaHastaEl.addEventListener("change", onCambioRango);
     mostrarBarridoEl.addEventListener("change", renderizarTramos);
     mostrarBasuralesEl.addEventListener("change", renderizarTramos);
     mostrarEscombrosEl.addEventListener("change", renderizarTramos);
