@@ -25,15 +25,15 @@
       max-width: calc(100vw - 28px);
     }
     .panel-filtros strong { font-size: 13px; }
-    .panel-filtros label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
     .panel-filtros label.check-inline {
+      display: flex;
       flex-direction: row;
       align-items: center;
       gap: 6px;
       font-weight: 600;
       cursor: pointer;
     }
-    .panel-filtros select, .panel-filtros input[type="date"] {
+    .panel-filtros input[type="date"] {
       padding: 5px 7px;
       border: 1px solid #cbd5e1;
       border-radius: 5px;
@@ -61,6 +61,7 @@
       font-size: 11px;
       color: #475569;
       font-weight: 600;
+      width: 38px;
     }
     .btn-calendario, .btn-limpiar-fecha {
       border: 1px solid #cbd5e1;
@@ -76,6 +77,11 @@
       background: #0f172a;
       color: #ffffff;
       border-color: #0f172a;
+    }
+    .estado-rango {
+      font-size: 11px;
+      color: #475569;
+      margin-top: 4px;
     }
     .leyenda {
       border-top: 1px solid #e2e8f0;
@@ -156,24 +162,12 @@
 
   <div class="panel-filtros">
     <strong>UGC N° 8 · Morón</strong>
-    <label>
-      Consulta temporal
-      <select id="filtroPeriodo">
-        <option value="todos">Todos los registros</option>
-        <option value="rango">Rango (Desde - Hasta)</option>
-        <option value="sem1">Semana 1 (días 1 al 7)</option>
-        <option value="sem2">Semana 2 (días 8 al 14)</option>
-        <option value="sem3">Semana 3 (días 15 al 21)</option>
-        <option value="sem4">Semana 4 (día 22 a fin de mes)</option>
-        <option value="mensual">Mensual (últimos 30 días)</option>
-      </select>
-    </label>
     <div>
       <div class="cabecera-rango">
         <span>Calendario (Desde / Hasta)</span>
         <div class="grupo-botones-rango">
           <button type="button" class="btn-calendario" id="btnCalendario" title="Seleccionar rango en calendario">📅</button>
-          <button type="button" class="btn-limpiar-fecha" id="btnLimpiarFecha" title="Volver a todos">×</button>
+          <button type="button" class="btn-limpiar-fecha" id="btnLimpiarFecha" title="Mostrar todos los registros">×</button>
         </div>
       </div>
       <div class="fila-fechas" style="margin-top:4px;">
@@ -184,6 +178,7 @@
         <span>Hasta</span>
         <input type="date" id="fechaHasta" />
       </div>
+      <div class="estado-rango" id="estadoRango">Mostrando todas las fechas</div>
     </div>
     <label class="check-inline">
       <input type="checkbox" id="mostrarBarrido" checked />
@@ -251,6 +246,7 @@
     let escombrosCargados = [];
     let ramasCargados = [];
     let cargandoAhora = false;
+    let rangoActivo = false;
     const grupoTramos = L.featureGroup().addTo(map);
     const grupoBasurales = L.featureGroup().addTo(map);
     const grupoEscombros = L.featureGroup().addTo(map);
@@ -258,7 +254,7 @@
 
     const estadoCargaEl = document.getElementById("estadoCarga");
     const haceCuantoEl = document.getElementById("haceCuanto");
-    const filtroPeriodoEl = document.getElementById("filtroPeriodo");
+    const estadoRangoEl = document.getElementById("estadoRango");
     const fechaDesdeEl = document.getElementById("fechaDesde");
     const fechaHastaEl = document.getElementById("fechaHasta");
     const btnCalendarioEl = document.getElementById("btnCalendario");
@@ -374,11 +370,25 @@
       return fechaISOaDate(fechaHastaEl.value || fechaDesdeEl.value, new Date(yyyyHoy, hoyLocal.getMonth(), hoyLocal.getDate()));
     }
 
-    function semanaDelMes(dia) {
-      if (dia <= 7) return "sem1";
-      if (dia <= 14) return "sem2";
-      if (dia <= 21) return "sem3";
-      return "sem4";
+    function obtenerRangoNormalizado() {
+      let desdeDt = fechaDesdeEl.value ? fechaISOaDate(fechaDesdeEl.value, null) : null;
+      let hastaDt = fechaHastaEl.value ? fechaISOaDate(fechaHastaEl.value, null) : null;
+      if (desdeDt && hastaDt && desdeDt > hastaDt) {
+        const tmp = desdeDt;
+        desdeDt = hastaDt;
+        hastaDt = tmp;
+      }
+      return { desdeDt, hastaDt };
+    }
+
+    function pasaFiltroRango(fechaTxt, fechaRef, rango) {
+      if (!rangoActivo) return true;
+      const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
+      if (!dt) return false;
+      const dtMs = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      if (rango.desdeDt && dtMs < rango.desdeDt.getTime()) return false;
+      if (rango.hastaDt && dtMs > rango.hastaDt.getTime()) return false;
+      return true;
     }
 
     function diasDesdeBarrido(fechaTxt, fechaRef) {
@@ -387,38 +397,6 @@
       const inicioRef = new Date(fechaRef.getFullYear(), fechaRef.getMonth(), fechaRef.getDate()).getTime();
       const inicioBarrido = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
       return Math.floor((inicioRef - inicioBarrido) / (1000 * 60 * 60 * 24));
-    }
-
-    function pasaFiltroTemporal(fechaTxt, periodo, fechaRef) {
-      if (periodo === "todos") return true;
-      const dt = parsearFechaBarrido(fechaTxt, fechaRef.getFullYear());
-      if (!dt) return false;
-      const dtMs = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
-
-      if (periodo === "rango") {
-        let desdeDt = fechaDesdeEl.value ? fechaISOaDate(fechaDesdeEl.value, null) : null;
-        let hastaDt = fechaHastaEl.value ? fechaISOaDate(fechaHastaEl.value, null) : null;
-        if (desdeDt && hastaDt && desdeDt > hastaDt) {
-          const tmp = desdeDt;
-          desdeDt = hastaDt;
-          hastaDt = tmp;
-        }
-        if (desdeDt && dtMs < desdeDt.getTime()) return false;
-        if (hastaDt && dtMs > hastaDt.getTime()) return false;
-        return true;
-      }
-
-      if (periodo === "mensual") {
-        const dias = diasDesdeBarrido(fechaTxt, fechaRef);
-        return dias !== null && dias >= 0 && dias <= 30;
-      }
-
-      const mismoMesAnio =
-        dt.getFullYear() === fechaRef.getFullYear() &&
-        dt.getMonth() === fechaRef.getMonth();
-      if (!mismoMesAnio) return false;
-
-      return semanaDelMes(dt.getDate()) === periodo;
     }
 
     function colorPorAntiguedad(dias) {
@@ -442,24 +420,30 @@
       return cache[q];
     }
 
-    function actualizarEstadoCalendario() {
-      btnCalendarioEl.classList.toggle("activo", filtroPeriodoEl.value === "rango");
+    function actualizarEstadoRangoUI(rango) {
+      btnCalendarioEl.classList.toggle("activo", rangoActivo);
+      if (!rangoActivo) {
+        estadoRangoEl.textContent = "Mostrando todas las fechas";
+        return;
+      }
+      const fmt = d => d ? d.toLocaleDateString("es-AR") : "...";
+      estadoRangoEl.textContent = `Rango: ${fmt(rango.desdeDt)} al ${fmt(rango.hastaDt)}`;
     }
 
     function renderizarTramos() {
-      actualizarEstadoCalendario();
+      const fechaRef = obtenerFechaReferencia();
+      const rango = obtenerRangoNormalizado();
+      actualizarEstadoRangoUI(rango);
+
       grupoTramos.clearLayers();
       grupoBasurales.clearLayers();
       grupoEscombros.clearLayers();
       grupoRamas.clearLayers();
 
-      const periodo = filtroPeriodoEl.value;
-      const fechaRef = obtenerFechaReferencia();
-
       let tramosVisibles = 0;
       if (mostrarBarridoEl.checked) {
         for (const item of tramosCargados) {
-          if (!pasaFiltroTemporal(item.obj.Fecha, periodo, fechaRef)) continue;
+          if (!pasaFiltroRango(item.obj.Fecha, fechaRef, rango)) continue;
           const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
           const textoAntiguedad = dias === null
             ? "Fecha no válida"
@@ -482,7 +466,7 @@
       let basuralesVisibles = 0;
       if (mostrarBasuralesEl.checked) {
         for (const b of basuralesCargados) {
-          if (!pasaFiltroTemporal(b.obj.Fecha, periodo, fechaRef)) continue;
+          if (!pasaFiltroRango(b.obj.Fecha, fechaRef, rango)) continue;
           const dias = diasDesdeBarrido(b.obj.Fecha, fechaRef);
           const textoAntiguedad = dias === null
             ? "Fecha no válida"
@@ -629,7 +613,7 @@
     }
 
     btnCalendarioEl.addEventListener("click", () => {
-      filtroPeriodoEl.value = "rango";
+      rangoActivo = true;
       renderizarTramos();
       if (typeof fechaDesdeEl.showPicker === "function") {
         fechaDesdeEl.showPicker();
@@ -639,18 +623,15 @@
     });
 
     btnLimpiarFechaEl.addEventListener("click", () => {
-      filtroPeriodoEl.value = "todos";
+      rangoActivo = false;
       renderizarTramos();
     });
 
     function onCambioRango() {
-      if (filtroPeriodoEl.value === "todos") {
-        filtroPeriodoEl.value = "rango";
-      }
+      rangoActivo = true;
       renderizarTramos();
     }
 
-    filtroPeriodoEl.addEventListener("change", renderizarTramos);
     fechaDesdeEl.addEventListener("change", onCambioRango);
     fechaHastaEl.addEventListener("change", onCambioRango);
     mostrarBarridoEl.addEventListener("change", renderizarTramos);
