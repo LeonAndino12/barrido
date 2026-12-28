@@ -33,6 +33,20 @@
       font-weight: 600;
       cursor: pointer;
     }
+    .separador-filtro {
+      border-top: 1px solid #e2e8f0;
+      padding-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .titulo-seccion-filtro {
+      font-size: 11px;
+      font-weight: 700;
+      color: #475569;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
     .panel-filtros input[type="date"] {
       padding: 5px 7px;
       border: 1px solid #cbd5e1;
@@ -155,6 +169,11 @@
       max-width: calc(100vw - 28px);
     }
     .consola-sheet small { color: #94a3b8; display: block; margin-top: 2px; }
+    .resumen-estados {
+      margin-top: 4px;
+      font-size: 11px;
+      color: #e2e8f0;
+    }
     .btn-actualizar {
       margin-top: 7px;
       width: 100%;
@@ -216,6 +235,25 @@
       <input type="checkbox" id="mostrarLimites" checked />
       Mostrar límites (LIM)
     </label>
+    <div class="separador-filtro">
+      <span class="titulo-seccion-filtro">Filtrar por estado (Col. K)</span>
+      <label class="check-inline">
+        <input type="checkbox" id="estadoRelevado" checked />
+        <i class="punto-color" style="background:#dc2626;"></i> Relevado
+      </label>
+      <label class="check-inline">
+        <input type="checkbox" id="estadoElevado" checked />
+        <i class="punto-color" style="background:#d97706;"></i> Elevado
+      </label>
+      <label class="check-inline">
+        <input type="checkbox" id="estadoResuelto" checked />
+        <i class="punto-color" style="background:#16a34a;"></i> Resuelto
+      </label>
+      <label class="check-inline">
+        <input type="checkbox" id="estadoSinEstado" checked />
+        <i class="punto-color" style="background:#64748b;"></i> Sin estado
+      </label>
+    </div>
     <div class="leyenda">
       <span><i class="linea-barrido"></i> Barrido (BAR)</span>
       <span><i class="linea-limite"></i> Límite UGC (LIM)</span>
@@ -231,6 +269,7 @@
   <div class="consola-sheet" id="consolaSheet">
     <strong>Consola de datos (Sheet)</strong>
     <div id="estadoCarga">Cargando CSV...</div>
+    <div class="resumen-estados" id="resumenEstados">Relevados: 0 | Elevados: 0 | Resueltos: 0 | Sin estado: 0</div>
     <small id="haceCuanto">Sin lecturas aún</small>
     <button type="button" class="btn-actualizar" id="btnActualizar">Forzar actualización</button>
   </div>
@@ -276,6 +315,7 @@
     const grupoRamas = L.featureGroup().addTo(map);
 
     const estadoCargaEl = document.getElementById("estadoCarga");
+    const resumenEstadosEl = document.getElementById("resumenEstados");
     const haceCuantoEl = document.getElementById("haceCuanto");
     const estadoRangoEl = document.getElementById("estadoRango");
     const fechaDesdeEl = document.getElementById("fechaDesde");
@@ -287,6 +327,10 @@
     const mostrarEscombrosEl = document.getElementById("mostrarEscombros");
     const mostrarRamasEl = document.getElementById("mostrarRamas");
     const mostrarLimitesEl = document.getElementById("mostrarLimites");
+    const estadoRelevadoEl = document.getElementById("estadoRelevado");
+    const estadoElevadoEl = document.getElementById("estadoElevado");
+    const estadoResueltoEl = document.getElementById("estadoResuelto");
+    const estadoSinEstadoEl = document.getElementById("estadoSinEstado");
     const btnActualizarEl = document.getElementById("btnActualizar");
 
     const hoyLocal = new Date();
@@ -319,15 +363,34 @@
         .replace(/"/g, "&quot;");
     }
 
+    function obtenerClaveEstado(obj) {
+      const raw = String(obj.Estado || obj.estado || obj._colK || "").trim().toLowerCase();
+      if (!raw) return "sin_estado";
+      if (raw.includes("relevado")) return "relevado";
+      if (raw.includes("elevado")) return "elevado";
+      if (raw.includes("resuelto")) return "resuelto";
+      return "sin_estado";
+    }
+
+    function pasaFiltroEstado(obj) {
+      const clave = obtenerClaveEstado(obj);
+      if (clave === "relevado") return estadoRelevadoEl.checked;
+      if (clave === "elevado") return estadoElevadoEl.checked;
+      if (clave === "resuelto") return estadoResueltoEl.checked;
+      return estadoSinEstadoEl.checked;
+    }
+
     function obtenerHtmlEstado(obj) {
       const raw = String(obj.Estado || obj.estado || obj._colK || "").trim();
-      if (!raw) return `<span class="badge-estado" style="background:#64748b;">Sin estado</span>`;
-      const key = raw.toLowerCase();
-      let color = "#64748b";
-      if (key.includes("relevado")) color = "#dc2626";
-      else if (key.includes("elevado")) color = "#d97706";
-      else if (key.includes("resuelto")) color = "#16a34a";
-      return `<span class="badge-estado" style="background:${color};">${escapeHtml(raw)}</span>`;
+      const clave = obtenerClaveEstado(obj);
+      const colores = {
+        relevado: "#dc2626",
+        elevado: "#d97706",
+        resuelto: "#16a34a",
+        sin_estado: "#64748b"
+      };
+      const texto = raw || "Sin estado";
+      return `<span class="badge-estado" style="background:${colores[clave]};">${escapeHtml(texto)}</span>`;
     }
 
     function parsearLineaCSV(linea) {
@@ -515,6 +578,17 @@
       grupoEscombros.clearLayers();
       grupoRamas.clearLayers();
 
+      const conteoEstados = {
+        relevado: 0,
+        elevado: 0,
+        resuelto: 0,
+        sin_estado: 0
+      };
+
+      const sumarEstado = obj => {
+        conteoEstados[obtenerClaveEstado(obj)]++;
+      };
+
       let limitesVisibles = 0;
       if (mostrarLimitesEl.checked && limitesCargados.length > 0) {
         const ordenados = [...limitesCargados].sort((a, b) => numeroLimite(a.obj.ID) - numeroLimite(b.obj.ID));
@@ -553,6 +627,7 @@
       if (mostrarBarridoEl.checked) {
         for (const item of tramosCargados) {
           if (!pasaFiltroRango(item.obj.Fecha, fechaRef, rango)) continue;
+          if (!pasaFiltroEstado(item.obj)) continue;
           const dias = diasDesdeBarrido(item.obj.Fecha, fechaRef);
           const textoAntiguedad = dias === null
             ? "Fecha no válida"
@@ -569,6 +644,7 @@
               <b>Observación:</b> ${item.obj.Observacion || "Sin observaciones"}
             `)
             .addTo(grupoTramos);
+          sumarEstado(item.obj);
           tramosVisibles++;
         }
       }
@@ -577,6 +653,7 @@
       if (mostrarBasuralesEl.checked) {
         for (const b of basuralesCargados) {
           if (!pasaFiltroRango(b.obj.Fecha, fechaRef, rango)) continue;
+          if (!pasaFiltroEstado(b.obj)) continue;
           const dias = diasDesdeBarrido(b.obj.Fecha, fechaRef);
           const textoAntiguedad = dias === null
             ? "Fecha no válida"
@@ -598,6 +675,7 @@
               <b>Observación:</b> ${b.obj.Observacion || "Sin observaciones"}
             `)
             .addTo(grupoBasurales);
+          sumarEstado(b.obj);
           basuralesVisibles++;
         }
       }
@@ -606,6 +684,7 @@
       if (mostrarEscombrosEl.checked) {
         for (const e of escombrosCargados) {
           if (!pasaFiltroRango(e.obj.Fecha, fechaRef, rango)) continue;
+          if (!pasaFiltroEstado(e.obj)) continue;
           L.circleMarker(e.coord, {
             radius: 8,
             fillColor: "#ea580c",
@@ -622,6 +701,7 @@
               <b>Observación:</b> ${e.obj.Observacion || "Sin observaciones"}
             `)
             .addTo(grupoEscombros);
+          sumarEstado(e.obj);
           escombrosVisibles++;
         }
       }
@@ -630,6 +710,7 @@
       if (mostrarRamasEl.checked) {
         for (const r of ramasCargados) {
           if (!pasaFiltroRango(r.obj.Fecha, fechaRef, rango)) continue;
+          if (!pasaFiltroEstado(r.obj)) continue;
           L.circleMarker(r.coord, {
             radius: 8,
             fillColor: "#059669",
@@ -646,12 +727,14 @@
               <b>Observación:</b> ${r.obj.Observacion || "Sin observaciones"}
             `)
             .addTo(grupoRamas);
+          sumarEstado(r.obj);
           ramasVisibles++;
         }
       }
 
       const horaStr = ultimaActualizacion ? new Date(ultimaActualizacion).toLocaleTimeString("es-AR") : "-";
       estadoCargaEl.textContent = `BAR: ${tramosVisibles}/${tramosCargados.length} | BAS: ${basuralesVisibles}/${basuralesCargados.length} | ESC: ${escombrosVisibles}/${escombrosCargados.length} | RAM: ${ramasVisibles}/${ramasCargados.length} | LIM: ${limitesVisibles} | ${horaStr}`;
+      resumenEstadosEl.textContent = `Relevados: ${conteoEstados.relevado} | Elevados: ${conteoEstados.elevado} | Resueltos: ${conteoEstados.resuelto} | Sin estado: ${conteoEstados.sin_estado}`;
     }
 
     async function cargarDatosSheet(forzada = false) {
@@ -764,6 +847,10 @@
     mostrarEscombrosEl.addEventListener("change", renderizarTramos);
     mostrarRamasEl.addEventListener("change", renderizarTramos);
     mostrarLimitesEl.addEventListener("change", renderizarTramos);
+    estadoRelevadoEl.addEventListener("change", renderizarTramos);
+    estadoElevadoEl.addEventListener("change", renderizarTramos);
+    estadoResueltoEl.addEventListener("change", renderizarTramos);
+    estadoSinEstadoEl.addEventListener("change", renderizarTramos);
     btnActualizarEl.addEventListener("click", () => cargarDatosSheet(true));
 
     cargarDatosSheet(false);
