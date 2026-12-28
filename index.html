@@ -131,6 +131,15 @@
       box-shadow: 0 0 0 1px #064e3b;
       flex-shrink: 0;
     }
+    .badge-estado {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffffff;
+      vertical-align: middle;
+    }
     .consola-sheet {
       position: fixed;
       bottom: 14px;
@@ -301,6 +310,25 @@
       if (!ultimaActualizacion) return;
       haceCuantoEl.textContent = formatearHaceCuanto(Date.now() - ultimaActualizacion);
     }, 1000);
+
+    function escapeHtml(txt) {
+      return String(txt || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function obtenerHtmlEstado(obj) {
+      const raw = String(obj.Estado || obj.estado || obj._colK || "").trim();
+      if (!raw) return `<span class="badge-estado" style="background:#64748b;">Sin estado</span>`;
+      const key = raw.toLowerCase();
+      let color = "#64748b";
+      if (key.includes("relevado")) color = "#dc2626";
+      else if (key.includes("elevado")) color = "#d97706";
+      else if (key.includes("resuelto")) color = "#16a34a";
+      return `<span class="badge-estado" style="background:${color};">${escapeHtml(raw)}</span>`;
+    }
 
     function parsearLineaCSV(linea) {
       const resultado = [];
@@ -533,6 +561,7 @@
           L.polyline([item.p1, item.p2], { color: colorPorAntiguedad(dias), weight: 6 })
             .bindPopup(`
               <b>${item.obj.Calle || item.desde}</b><br>
+              <b>Estado:</b> ${obtenerHtmlEstado(item.obj)}<br>
               <b>Fecha barrido:</b> ${item.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
               <b>Desde:</b> ${item.altDesde}<br>
               <b>Hasta:</b> ${item.altHasta}<br>
@@ -563,6 +592,7 @@
           })
             .bindPopup(`
               <b>Basural · ${b.obj.ID || ""}</b><br>
+              <b>Estado:</b> ${obtenerHtmlEstado(b.obj)}<br>
               <b>Ubicación:</b> ${b.obj.Calle || "-"}<br>
               <b>Fecha:</b> ${b.obj.Fecha || "Sin fecha"} (${textoAntiguedad})<br>
               <b>Observación:</b> ${b.obj.Observacion || "Sin observaciones"}
@@ -586,6 +616,7 @@
           })
             .bindPopup(`
               <b>Escombros · ${e.obj.ID || ""}</b><br>
+              <b>Estado:</b> ${obtenerHtmlEstado(e.obj)}<br>
               <b>Ubicación:</b> ${e.obj.Calle || "-"}<br>
               <b>Fecha:</b> ${e.obj.Fecha || "Sin fecha"}<br>
               <b>Observación:</b> ${e.obj.Observacion || "Sin observaciones"}
@@ -609,6 +640,7 @@
           })
             .bindPopup(`
               <b>Ramas · ${r.obj.ID || ""}</b><br>
+              <b>Estado:</b> ${obtenerHtmlEstado(r.obj)}<br>
               <b>Ubicación:</b> ${r.obj.Calle || "-"}<br>
               <b>Fecha:</b> ${r.obj.Fecha || "Sin fecha"}<br>
               <b>Observación:</b> ${r.obj.Observacion || "Sin observaciones"}
@@ -645,6 +677,7 @@
 
         for (const f of filas) {
           const obj = Object.fromEntries(cab.map((h, i) => [h, f[i] || ""]));
+          obj._colK = f[10] || "";
 
           if (esFilaLimite(obj)) {
             const ref = obj.Calle || obj.Desde || "";
